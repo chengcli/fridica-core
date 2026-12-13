@@ -11,6 +11,7 @@
 //! session into the new worker's (`Job.fork_from_worker`, the run request's
 //! `fork_from`), and the bundle is kept only as the fallback when that
 //! session is gone; the decision schema, store and delta rule are shared.
+use crate::memory::{Charter, Pinned, Stored};
 use crate::parent::{context::bounded, Decision, ParentRequest, ThreadContext};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -101,6 +102,9 @@ pub struct ContextBundle {
     /// Linked threads of the channel (`session.linked_threads`), each reduced
     /// to its state: thread, status, summary, latest decisions, jobs.
     pub linked: Vec<Value>,
+    /// The thread's pinned memory: its charter and open ledger, carried
+    /// whatever the history window keeps.
+    pub memory: Pinned,
     /// Sections cut to fit the budget.
     pub truncated: Vec<String>,
 }
@@ -256,8 +260,19 @@ pub fn snapshot(request: &ParentRequest, decision: &Decision, budget: usize) -> 
     github.reverse();
     let linked = linked(&session["linked_threads"], &mut truncated);
     let linked_used: usize = linked.iter().map(|t| t.to_string().chars().count()).sum();
+    // Pinned memory first: a worker gets the thread's opening whatever its
+    // length, within half the budget, and the ledger within a fifth.
+    let memory = Pinned::from_session(session).fit(budget / 2, budget / 5);
+    if memory.charter.as_ref().is_some_and(|c| c.truncated) {
+        truncated.push("charter".into());
+    }
+    if memory.ledger_omitted > 0 {
+        truncated.push("ledger".into());
+    }
+    let history_in = memory.dedupe(&request.history);
     // History takes what the fixed sections leave.
-    let fixed = summary.chars().count()
+    let fixed = memory.chars()
+        + summary.chars().count()
         + linked_used
         + used
         + notes.to_string().chars().count()
@@ -269,8 +284,8 @@ pub fn snapshot(request: &ParentRequest, decision: &Decision, budget: usize) -> 
         + files.len() * 60
         + github_used;
     let remaining = budget.saturating_sub(fixed);
-    let kept = bounded(&request.history, remaining);
-    if kept.len() < request.history.len() {
+    let kept = bounded(&history_in, remaining);
+    if kept.len() < history_in.len() {
         truncated.push("history".into());
     }
     let history: Vec<Message> = kept
@@ -308,6 +323,7 @@ pub fn snapshot(request: &ParentRequest, decision: &Decision, budget: usize) -> 
         files,
         github,
         linked,
+        memory,
         truncated,
     }
 }
@@ -401,6 +417,19 @@ pub fn delta(previous: &ContextBundle, current: &ContextBundle) -> ContextBundle
             .filter(|t| !previous.linked.contains(t))
             .cloned()
             .collect(),
+        memory: Pinned {
+            charter: (previous.memory.charter != current.memory.charter)
+                .then(|| current.memory.charter.clone())
+                .flatten(),
+            ledger: current
+                .memory
+                .ledger
+                .iter()
+                .filter(|e| !previous.memory.ledger.contains(e))
+                .cloned()
+                .collect(),
+            ledger_omitted: 0,
+        },
         truncated: current.truncated.clone(),
     }
 }
@@ -443,8 +472,57 @@ fn conversation(lines: &mut Vec<String>, heading: &str, history: &[Message]) {
         lines.push(format!("[{}] {who}: {}{files}", m.ts, m.text));
     }
 }
+fn charter_lines(lines: &mut Vec<String>, c: &Charter, delta: bool) {
+    let who = if c.author_is_owner {
+        format!("{} (the owner)", c.author)
+    } else {
+        c.author.clone()
+    };
+    lines.push(format!(
+        "Thread charter{}: the root post [{}] by {who}, and the starter's follow-ups. It defines the work; later messages refine it.",
+        if delta { " (changed)" } else { "" },
+        c.root_ts
+    ));
+    lines.push(format!("[{}] {}", c.root_ts, c.text));
+    for f in &c.continuations {
+        lines.push(format!("[{}] {}", f.ts, f.text));
+    }
+}
+fn ledger_lines(lines: &mut Vec<String>, ledger: &[Stored], omitted: usize, delta: bool) {
+    if ledger.is_empty() {
+        return;
+    }
+    lines.push(if delta {
+        "Ledger entries changed (standing requests, owner rulings, commitments):".into()
+    } else {
+        "Ledger (standing requests, owner rulings, commitments; kept until retired):".into()
+    });
+    for e in ledger {
+        let status = serde_json::to_value(e.entry.status).unwrap_or_default();
+        let kind = serde_json::to_value(e.entry.kind).unwrap_or_default();
+        let refs = if e.entry.refs.is_empty() {
+            String::new()
+        } else {
+            format!(" (refs: {})", e.entry.refs.join(", "))
+        };
+        lines.push(format!(
+            "- {} [{} {}]: {}{refs}",
+            e.entry.key,
+            kind.as_str().unwrap_or_default(),
+            status.as_str().unwrap_or_default(),
+            e.entry.text
+        ));
+    }
+    if omitted > 0 {
+        lines.push(format!("[… {omitted} more ledger entries not shown]"));
+    }
+}
 fn sections(lines: &mut Vec<String>, b: &ContextBundle, delta: bool) {
     let now = if delta { " now" } else { "" };
+    if let Some(c) = &b.memory.charter {
+        charter_lines(lines, c, delta);
+    }
+    ledger_lines(lines, &b.memory.ledger, b.memory.ledger_omitted, delta);
     if !b.summary.is_empty() {
         lines.push(format!("Summary{now}: {}", b.summary));
     }
@@ -546,7 +624,8 @@ pub fn render(b: &ContextBundle) -> String {
 }
 /// A sticky worker's update: only what changed since its previous job.
 pub fn render_delta(previous_job: &str, update: &ContextBundle, since: &str) -> String {
-    let changed = !update.summary.is_empty()
+    let changed = !update.memory.is_empty()
+        || !update.summary.is_empty()
         || !update.decisions.is_empty()
         || !update.notes.is_null()
         || !update.history.is_empty()
@@ -776,5 +855,44 @@ mod tests {
         );
         assert!(serde_json::from_value::<ContextMode>(json!("bogus")).is_err());
         assert_eq!(ContextMode::default(), ContextMode::Fork);
+    }
+
+    /// A long thread forks with its root post and the ledger, not only the
+    /// newest messages (fridica, 2026-12-09: a Jira job could not see the root).
+    #[test]
+    fn a_fork_carries_the_charter_and_ledger_of_a_long_thread() {
+        let mut history = vec![
+            json!({"ts":"100.1","sender":"U1","text":format!("ROOT {}", "r".repeat(4000)),"meta":null}),
+        ];
+        for i in 0..30 {
+            history.push(json!({"ts":format!("{}.0", 110 + i),"sender":"U2","text":"a".repeat(900),"meta":null}));
+        }
+        let mut req = request(history.clone());
+        let ledger = vec![crate::memory::Stored {
+            entry: crate::memory::Entry {
+                key: "jira_tracking".into(),
+                text: "Track in CANOE".into(),
+                ..Default::default()
+            },
+            revision: 1,
+            actor: "parent".into(),
+            updated: 1.0,
+        }];
+        req.session["memory"] =
+            Pinned::build(crate::memory::charter("100.1", &history, "U1"), &ledger).to_value();
+        let b = snapshot(&req, &decision(), 20000);
+        assert!(b.memory.charter.as_ref().unwrap().text.starts_with("ROOT"));
+        assert!(b.history.iter().all(|m| m.ts != "100.1"), "not twice");
+        let text = render(&b);
+        assert!(text.contains("Thread charter") && text.contains("(the owner)"));
+        assert!(text.contains("- jira_tracking [request open]: Track in CANOE"));
+        assert!(
+            text.chars().count() <= 20000 + RENDER_OVERHEAD,
+            "{}",
+            text.chars().count()
+        );
+        // A later fork of the same thread does not repeat an unchanged charter.
+        let again = delta(&b, &snapshot(&req, &decision(), 20000));
+        assert!(again.memory.is_empty());
     }
 }

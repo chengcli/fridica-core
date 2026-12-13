@@ -64,9 +64,9 @@ pub use modules::{
 };
 mod neighbours;
 pub use neighbours::{
-    DebriefOrigin, DebriefPost, DebriefTurn, Debriefs, InboxEntry, LastReply, ProgressNote,
-    ProgressState, ReplyEvidence, ResultSnapshots, Runtime, RuntimeStart, ThreadMemory,
-    ThreadTurns,
+    DebriefOrigin, DebriefPost, DebriefTurn, Debriefs, InboxEntry, LastReply, MemoryRow,
+    PinnedMemory, ProgressNote, ProgressState, ReplyEvidence, ResultSnapshots, Runtime,
+    RuntimeStart, ThreadMemory, ThreadTurns,
 };
 mod views;
 pub use views::{
@@ -98,6 +98,7 @@ pub trait Unit:
     + LinkedThreads
     + Runtime
     + ThreadMemory
+    + PinnedMemory
     + ResultSnapshots
     + ReplyEvidence
     + Debriefs
@@ -139,6 +140,7 @@ impl<T> Unit for T where
         + LinkedThreads
         + Runtime
         + ThreadMemory
+        + PinnedMemory
         + ResultSnapshots
         + ReplyEvidence
         + Debriefs

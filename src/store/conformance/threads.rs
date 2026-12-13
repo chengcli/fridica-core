@@ -930,3 +930,119 @@ pub async fn a_failed_decision_is_retried_once_by_the_owner<B: Backend>() {
     assert_eq!(attempts, (0, "pending".into()));
     assert_eq!(status, "complete");
 }
+
+/// Pinned memory: a thread's opening messages oldest first, and ledger rows
+/// kept per key at their latest revision, retired ones included, with every
+/// write audited. Parent notes do not touch it.
+pub async fn pinned_memory_keeps_the_opening_and_ledger_revisions<B: Backend>() {
+    let (_guard, store) = B::fresh().await;
+    let (opening, rows, revisions) = store
+        .transact(|u| {
+            u.open_thread("T:C:1.0", "T", "C", "1.0", 1.0)?;
+            for (event, ts, sender) in [
+                ("e3", "3.0", "U2"),
+                ("e1", "1.0", "U1"),
+                ("e2", "2.0", "U1"),
+            ] {
+                u.keep_message(&message(
+                    event, "C", ts, "1.0", sender, ts, "socket", 2.0, "[]",
+                ))?;
+            }
+            u.keep_message(&message(
+                "x1",
+                "C",
+                "5.0",
+                "5.0",
+                "U1",
+                "other thread",
+                "socket",
+                2.0,
+                "[]",
+            ))?;
+            let first = u.write_memory(
+                "T:C:1.0",
+                "ledger",
+                "jira",
+                r#"{"text":"a"}"#,
+                "parent",
+                false,
+                4.0,
+            )?;
+            let second = u.write_memory(
+                "T:C:1.0",
+                "ledger",
+                "jira",
+                r#"{"text":"b"}"#,
+                "owner",
+                false,
+                5.0,
+            )?;
+            let other = u.write_memory(
+                "T:C:1.0",
+                "ledger",
+                "ruling:1",
+                r#"{"text":"r"}"#,
+                "parent",
+                true,
+                6.0,
+            )?;
+            u.write_memory("T:C:1.0", "other", "jira", "{}", "parent", false, 6.0)?;
+            u.write_parent_notes("T:C:1.0", 1, r#"{"repo":"x"}"#, 2, 7.0)?;
+            Ok((
+                u.opening_messages("T:C:1.0", 2)?,
+                u.memory_rows("T:C:1.0", "ledger")?,
+                (first, second, other),
+            ))
+        })
+        .await
+        .unwrap();
+    let ts: Vec<String> = opening
+        .iter()
+        .map(|m| {
+            serde_json::from_str::<serde_json::Value>(m).unwrap()["ts"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        ts,
+        ["1.0", "2.0"],
+        "oldest first, this thread only, limited"
+    );
+    assert_eq!(revisions, (1, 2, 1));
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        (
+            rows[0].key.as_str(),
+            rows[0].revision,
+            rows[0].actor.as_str()
+        ),
+        ("jira", 2, "owner")
+    );
+    assert_eq!(rows[0].data, r#"{"text":"b"}"#);
+    assert_eq!(rows[0].updated, 5.0);
+    assert!(!rows[0].retired && rows[1].retired);
+    assert!(store
+        .transact(|u| u.write_memory("T:C:9", "ledger", "k", "{}", "parent", false, 1.0))
+        .await
+        .is_err());
+    let activity = store.transact(|u| u.activity(20)).await.unwrap();
+    assert_eq!(actions(&activity, "memory.write").count(), 4);
+    // One charter turn per thread, claimed only once due.
+    let (first, again, early, due) = store
+        .transact(|u| {
+            let first = u.queue_charter("T:C:1.0", "e1", 100.0, 8.0)?;
+            let again = u.queue_charter("T:C:1.0", "e1", 100.0, 9.0)?;
+            let early = u.claim_next("T:C:1.0", 50.0)?;
+            let due = u.claim_next("T:C:1.0", 100.0)?;
+            Ok((first, again, early, due))
+        })
+        .await
+        .unwrap();
+    assert!(first.is_some());
+    assert_eq!(again, None);
+    assert_eq!(early, None);
+    let due = due.unwrap();
+    assert_eq!((Some(due.id), due.kind.as_str()), (first, "charter"));
+}

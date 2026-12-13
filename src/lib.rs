@@ -7,6 +7,7 @@ pub mod egress;
 pub mod failure;
 pub mod fork;
 pub mod ids;
+pub mod memory;
 pub mod parent;
 pub mod placement;
 pub mod policy;
