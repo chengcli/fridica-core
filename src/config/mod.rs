@@ -25,7 +25,7 @@ impl Default for Parent {
             triage_model: String::new(),
             reasoning_effort: String::new(),
             timeout: 180.,
-            context_chars: 24000,
+            context_chars: 36000,
             default_machine: String::new(),
         }
     }
@@ -64,7 +64,7 @@ impl Default for Limits {
             auto_resume: false,
             reply_chars: 7000,
             report_fast_path: true,
-            worker_context_chars: 12000,
+            worker_context_chars: 28000,
             progress_interval: 120.,
             progress_chars: 1500,
         }

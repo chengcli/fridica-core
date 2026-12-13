@@ -166,6 +166,9 @@ pub struct Decision {
     pub reopen_blocked: bool,
     #[serde(default)]
     pub handoffs: Vec<Handoff>,
+    /// Changes to the thread's pinned ledger (see [`crate::memory`]).
+    #[serde(default)]
+    pub memory: crate::memory::Ops,
 }
 
 /// What a hand-off asks of another thread of the channel: take this into

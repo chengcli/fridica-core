@@ -125,6 +125,15 @@ fn handoffs(threads: &[String]) -> Value {
     let most = if threads.is_empty() { 0 } else { 3 };
     json!({"type":"array","maxItems":most,"items":item})
 }
+/// Ledger changes: entries to write (by key) and keys to retire.
+fn memory() -> Value {
+    let entry = object(
+        json!({"key":string(),"kind":{"type":"string","enum":["request","ruling","commitment"]},
+        "text":string(),"status":{"type":"string","enum":["open","done"]},"source_ts":string(),"refs":strings()}),
+    );
+    object(json!({"upsert":{"type":"array","items":entry},"retire":strings()}))
+}
+
 pub fn decision(choices: &Choices) -> Value {
     let roles: Vec<String> = std::iter::once("general".to_string())
         .chain(choices.roles.iter().filter(|r| *r != "general").cloned())
@@ -147,6 +156,6 @@ pub fn decision(choices: &Choices) -> Value {
         "context":object(json!({"machine":string(),"workspace":string(),"repo":string(),"branch":string()})),
         "note":object(json!({"kind":{"type":"string","enum":["result","question","status","ack","correction"]},"repo":string(),"assignee":string(),"next_step":string(),"blocker":string()})),"decisions":strings(),
         "dispositions":{"type":"array","items":{"anyOf":[declined,deferred]}},"asks":{"type":"array","items":object(json!({"summary":string(),"due":{"type":"number"}}))},"reopen_blocked":{"type":"boolean"},
-        "handoffs":handoffs(&choices.threads)}),
+        "handoffs":handoffs(&choices.threads),"memory":memory()}),
     )
 }

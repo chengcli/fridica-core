@@ -51,6 +51,54 @@ pub trait ThreadMemory {
     ) -> Result<()>;
 }
 
+/// A ledger row of a thread's pinned memory: the latest revision of one key.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MemoryRow {
+    pub kind: String,
+    pub key: String,
+    pub revision: i64,
+    /// JSON text.
+    pub data: String,
+    pub actor: String,
+    pub updated: f64,
+    pub retired: bool,
+}
+
+/// A thread's pinned memory (see [`crate::memory`]): its opening messages,
+/// from which the charter is derived, and its keyed ledger.
+pub trait PinnedMemory {
+    /// JSON text each, in the shape of [`TurnInput::history`](super::TurnInput):
+    /// the thread's first `limit` messages, oldest first.
+    fn opening_messages(&mut self, session: &str, limit: usize) -> Result<Vec<String>>;
+    /// The latest revision of each key of `kind`, retired ones included,
+    /// ordered by key.
+    fn memory_rows(&mut self, session: &str, kind: &str) -> Result<Vec<MemoryRow>>;
+    /// Save `data` (JSON text) as the next revision of `kind`/`key` by
+    /// `actor`, retired or not, audit the write and return the revision.
+    /// An unknown thread is an error.
+    #[allow(clippy::too_many_arguments)]
+    fn write_memory(
+        &mut self,
+        session: &str,
+        kind: &str,
+        key: &str,
+        data: &str,
+        actor: &str,
+        retired: bool,
+        now: f64,
+    ) -> Result<i64>;
+    /// Queue the thread's one `charter` turn (inbox kind `charter`, reference
+    /// `reference`), to be claimed no earlier than `not_before`. Returns its
+    /// inbox id, or `None` when the thread already had one.
+    fn queue_charter(
+        &mut self,
+        session: &str,
+        reference: &str,
+        not_before: f64,
+        now: f64,
+    ) -> Result<Option<i64>>;
+}
+
 /// An item of a thread's inbox.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InboxEntry {

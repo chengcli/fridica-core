@@ -101,6 +101,7 @@ macro_rules! conformance_tests {
             thread_controls_record_their_effects,
             worker_stops_are_queued_once_per_worker,
             thread_memory_keeps_decisions_and_parent_notes,
+            pinned_memory_keeps_the_opening_and_ledger_revisions,
             a_turn_loads_its_thread_and_settles_only_while_current,
             a_failed_or_rate_limited_turn_keeps_its_evidence,
             a_committed_turn_records_its_effects_once_fenced,
