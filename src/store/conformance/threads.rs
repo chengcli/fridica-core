@@ -182,6 +182,41 @@ pub async fn obligations_are_signalled_disposed_and_queued_when_due<B: Backend>(
     );
 }
 
+/// Pausing parks the original due row even if it was claimed just before
+/// the pause. Recovery and repeated sweeps must not multiply it.
+pub async fn due_work_waits_for_active_control_without_blocking_messages<B: Backend>() {
+    const SESSION: &str = "T:C:1.0";
+    let (_guard, store) = B::fresh().await;
+    store
+        .transact(|u| {
+            u.open_thread(SESSION, "T", "C", "1.0", 1.0)?;
+            u.open_signal("s1", SESSION, 2.0)?;
+            assert_eq!(u.queue_due(2.0)?, 1);
+            let first = u.claim_next(SESSION, 2.0)?.unwrap();
+            assert_eq!(first.kind, "obligation_due");
+            u.set_control(SESSION, "paused", "{}", "hold", 3.0, false)?;
+            assert_eq!(u.recover_turns()?, 1);
+            assert_eq!(u.queue_due(4.0)?, 0);
+            assert!(u.ready_threads(4.0, 1)?.is_empty());
+            assert!(u.claim_next(SESSION, 4.0)?.is_none());
+
+            let message = u.queue_message(SESSION, "e1", 5.0)?;
+            assert_eq!(u.ready_threads(5.0, 1)?, [SESSION]);
+            assert_eq!(u.claim_next(SESSION, 5.0)?.unwrap().id, message);
+            u.inbox_done(message)?;
+            u.set_control(SESSION, "active", "{}", "", 6.0, true)?;
+            assert_eq!(u.ready_threads(6.0, 1)?, [SESSION]);
+            assert_eq!(u.claim_next(SESSION, 6.0)?.unwrap(), first);
+            u.inbox_done(first.id)?;
+            // A legacy spent key cannot by itself authorize another turn.
+            assert_eq!(u.queue_due(7.0)?, 0);
+            assert!(u.claim_next(SESSION, 7.0)?.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
 /// A historical review finds mentions without an obligation, opens them
 /// deferred, and is found again by its client ID.
 pub async fn a_historical_review_opens_deferred_mentions_and_is_found_by_client_id<B: Backend>() {

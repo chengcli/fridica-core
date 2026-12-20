@@ -215,3 +215,56 @@ pub async fn a_github_pause_keeps_the_later_end<B: Backend>() {
         .unwrap();
     assert_eq!(until, (None, Some("20.5".to_string())));
 }
+
+/// A stale planner, a duplicate request and a failed commit must not
+/// overwrite a decision. Two origins may use the same local request ID.
+pub async fn coordination_receipts_are_ordered_and_atomic<B: Backend>() {
+    use crate::store::CoordinationRecord;
+    let (_guard, store) = B::fresh().await;
+    let record = CoordinationRecord {
+        stream: "pilot".into(),
+        revision: 1,
+        origin: "owner".into(),
+        command_id: "1".into(),
+        digest: "basis".into(),
+        projection: "{}".into(),
+        created: 1.,
+    };
+    let first = record.clone();
+    store
+        .transact(move |u| {
+            assert!(u.latest_decision("pilot")?.is_none());
+            assert!(u.append_decision(&first)?);
+            let mut other = first.clone();
+            other.origin = "peer".into();
+            assert!(!u.append_decision(&other)?);
+            other.revision = 3;
+            assert!(!u.append_decision(&other)?);
+            other.revision = 2;
+            assert!(u.append_decision(&other)?);
+            other.revision = 3;
+            assert!(!u.append_decision(&other)?);
+            assert_eq!(u.decision_receipt("pilot", "owner", "1")?, Some(first));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    store
+        .transact(move |u| -> anyhow::Result<()> {
+            let mut next = record;
+            next.revision = 3;
+            next.command_id = "2".into();
+            assert!(u.append_decision(&next)?);
+            anyhow::bail!("rollback")
+        })
+        .await
+        .unwrap_err();
+    store
+        .transact(|u| {
+            assert_eq!(u.latest_decision("pilot")?.unwrap().revision, 2);
+            assert!(u.decision_receipt("pilot", "owner", "2")?.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
+}

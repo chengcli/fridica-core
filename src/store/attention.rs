@@ -173,8 +173,9 @@ pub trait Inbox {
     ) -> Result<()>;
     /// Queue a message for its thread and return the inbox item's ID.
     fn queue_message(&mut self, session: &str, event_id: &str, created: f64) -> Result<i64>;
-    /// Claim the thread's oldest pending item due by `now`, unless one is
-    /// already being processed.
+    /// Claim the thread's oldest eligible pending item due by `now`, unless
+    /// one is already being processed. An `obligation_due` item waits for
+    /// active thread control without blocking later messages.
     fn claim_next(&mut self, session: &str, now: f64) -> Result<Option<InboxItem>>;
 }
 
@@ -225,7 +226,8 @@ pub trait Obligations {
     /// was live.
     fn dispose(&mut self, disposal: &Disposal) -> Result<bool>;
     /// Queue every open or deferred obligation due by `now` in its thread's
-    /// inbox, once per due time; returns how many were queued.
+    /// inbox, once per due time; returns how many were queued. Inactive
+    /// threads keep these items pending until active again.
     fn queue_due(&mut self, now: f64) -> Result<usize>;
     /// Up to 1001 messages matching `query` in live threads without an
     /// obligation, oldest first.

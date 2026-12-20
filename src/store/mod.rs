@@ -54,7 +54,7 @@ pub use events::{
 mod ingest;
 pub use ingest::{Catchup, FileLookups, SocketStatus, Supervision, Watermark};
 mod ledger;
-pub use ledger::{Event, Health, Ledger};
+pub use ledger::{CoordinationRecord, Event, Health, Ledger};
 mod modules;
 pub use modules::{
     ApprovalSettlement, ApprovalStart, Approvals, Archive, ArchiveHit, ClaimedJob, Completed,

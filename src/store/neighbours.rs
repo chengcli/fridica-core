@@ -237,7 +237,8 @@ pub struct ProgressNote {
 /// Scheduling threads' turns and their simplest inbox items.
 pub trait ThreadTurns {
     /// Up to `limit` threads with a pending inbox item due by `now`, oldest
-    /// item first.
+    /// item first. Apply the same control check as `Inbox::claim_next` to
+    /// `obligation_due` items before ordering and limiting threads.
     fn ready_threads(&mut self, now: f64, limit: usize) -> Result<Vec<String>>;
     /// Mark an inbox item done.
     fn inbox_done(&mut self, inbox: i64) -> Result<()>;

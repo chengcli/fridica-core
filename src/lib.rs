@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 pub mod approvals;
 pub mod config;
+pub mod coordination;
 pub mod delegation;
 pub mod delivery;
 pub mod egress;
