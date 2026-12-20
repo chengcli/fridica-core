@@ -250,6 +250,19 @@ pub trait Views {
     fn status(&mut self) -> Result<Status>;
     /// Threads whose control is in `controls`, most recently updated first.
     fn threads(&mut self, controls: &[String], limit: usize) -> Result<Vec<ThreadView>>;
+    /// Active threads with a bound Jira sprint, due by the given time.
+    /// Stores can use an index. The host checks scope, ownership and controls.
+    fn due_watches(&mut self, now: f64) -> Result<Vec<ThreadView>> {
+        let mut candidates = self.threads(&["active".into()], i64::MAX as usize)?;
+        candidates.retain(|thread| {
+            let Ok(ctx) = serde_json::from_str::<serde_json::Value>(&thread.context_json) else {
+                return false;
+            };
+            ctx["jira_sprint"].is_string()
+                && ctx["jira_watch"]["next_due"].as_f64().unwrap_or(0.) <= now
+        });
+        Ok(candidates)
+    }
     /// Threads the owner should look at: paused, or active and blocked.
     fn threads_needing_attention(&mut self) -> Result<Vec<ThreadView>>;
     /// One thread.

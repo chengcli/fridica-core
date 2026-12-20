@@ -15,8 +15,40 @@ pub struct Event {
     pub complete: bool,
 }
 
+/// Durable result of one command. Stream IDs are host-scoped. Origin is
+/// authenticated by the caller and the digest includes its expected revision.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CoordinationRecord {
+    pub stream: String,
+    pub revision: i64,
+    pub origin: String,
+    pub command_id: String,
+    pub digest: String,
+    pub projection: String,
+    pub created: f64,
+}
+
 /// The replay ledger.
 pub trait Ledger {
+    /// Most recent committed projection. None denotes revision zero.
+    fn latest_decision(&mut self, _stream: &str) -> Result<Option<CoordinationRecord>> {
+        anyhow::bail!("coordination ledger unsupported")
+    }
+    /// Recover an accepted command's original receipt before re-evaluation.
+    fn decision_receipt(
+        &mut self,
+        _stream: &str,
+        _origin: &str,
+        _id: &str,
+    ) -> Result<Option<CoordinationRecord>> {
+        anyhow::bail!("coordination ledger unsupported")
+    }
+    /// Insert exactly the next revision, checking command uniqueness and
+    /// the persisted revision atomically. False means a conflict.
+    fn append_decision(&mut self, _record: &CoordinationRecord) -> Result<bool> {
+        anyhow::bail!("coordination ledger unsupported")
+    }
+
     /// Append an event and return its sequence number, which is greater than
     /// every earlier one.
     fn record(&mut self, kind: &str, time: f64, payload: &str, complete: bool) -> Result<i64>;
